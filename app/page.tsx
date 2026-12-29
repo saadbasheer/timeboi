@@ -1,103 +1,244 @@
-import Image from "next/image";
+"use client";
+
+import {
+  DndContext,
+  DragEndEvent,
+  DragStartEvent,
+  DragOverlay,
+  useSensor,
+  useSensors,
+  PointerSensor,
+} from "@dnd-kit/core";
+import { PillarBoard } from "./components/PillarBoard";
+import { Timeline } from "./components/Timeline";
+import { Hail } from "./components/Hail";
+import { useStore } from "@/lib/store";
+import {
+  findOverlap,
+  getFormattedDate,
+  calculateTotalScheduledMinutes,
+  formatMinutes,
+} from "@/lib/utils";
+import { PILLAR_BG_COLORS, type Task } from "@/lib/types";
+import { useState } from "react";
+
+function DayHeader() {
+  const clips = useStore((state) => state.clips);
+  const totalMinutes = calculateTotalScheduledMinutes(clips);
+  const totalHours = (totalMinutes / 60).toFixed(1);
+
+  return (
+    <div className="px-8 py-4 border-b border-black/5">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold text-gray-900">
+          {getFormattedDate()}
+        </h2>
+        <div className="flex items-center gap-4 text-sm">
+          <span className="text-gray-600">
+            Scheduled:{" "}
+            <span className="font-semibold text-gray-900">
+              {formatMinutes(totalMinutes)}
+            </span>
+          </span>
+          <span className="text-gray-600">({totalHours}h / 24h)</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DndWrapper({ children }: { children: React.ReactNode }) {
+  const addClip = useStore((state) => state.addClip);
+  const updateClip = useStore((state) => state.updateClip);
+  const clips = useStore((state) => state.clips);
+  const [activeTask, setActiveTask] = useState<Task | null>(null);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: {
+        distance: 8,
+      },
+    })
+  );
+
+  const handleDragStart = (event: DragStartEvent) => {
+    const { active } = event;
+    const data = active.data.current as Task | undefined;
+    if (data?.pillar) {
+      setActiveTask(data);
+    }
+  };
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    setActiveTask(null);
+
+    if (!over) return;
+
+    if (over.id === "timeline" && active.data.current?.pillar) {
+      const task = active.data.current as Task;
+      const rect = document
+        .getElementById("timeline-container")
+        ?.getBoundingClientRect();
+      if (!rect) return;
+
+      const offsetX = event.activatorEvent
+        ? (event.activatorEvent as PointerEvent).clientX - rect.left
+        : 0;
+      const minutes = Math.floor(offsetX / 2);
+      const snappedStart = Math.round(minutes / 30) * 30;
+      const start = Math.max(
+        0,
+        Math.min(1440 - task.defaultDuration, snappedStart)
+      );
+      const end = Math.min(1440, start + task.defaultDuration);
+
+      // Check for overlap
+      const overlap = findOverlap(start, end, clips);
+      if (overlap) {
+        // Prevent drop - could add visual feedback here in the future
+        console.warn("Cannot place task: time slot is occupied");
+        return;
+      }
+
+      addClip({
+        taskId: task.id,
+        start,
+        end,
+      });
+    }
+
+    if (active.data.current?.type === "clip" && over.id === "timeline") {
+      const clip = active.data.current.clip;
+      const rect = document
+        .getElementById("timeline-container")
+        ?.getBoundingClientRect();
+      if (!rect) return;
+
+      const offsetX = event.activatorEvent
+        ? (event.activatorEvent as PointerEvent).clientX - rect.left
+        : 0;
+      const minutes = Math.floor(offsetX / 2);
+      const duration = clip.end - clip.start;
+      const snappedStart = Math.round(minutes / 30) * 30;
+      const start = Math.max(0, Math.min(1440 - duration, snappedStart));
+      const end = start + duration;
+
+      // Check for overlap (excluding the clip being moved)
+      const overlap = findOverlap(start, end, clips, clip.id);
+      if (overlap) {
+        console.warn("Cannot move task: time slot is occupied");
+        return;
+      }
+
+      updateClip(clip.id, {
+        start,
+        end,
+      });
+    }
+  };
+
+  return (
+    <DndContext
+      sensors={sensors}
+      onDragStart={handleDragStart}
+      onDragEnd={handleDragEnd}
+    >
+      {children}
+
+      <DragOverlay>
+        {activeTask ? (
+          <div
+            className="p-3 rounded-xl cursor-move border border-black/10"
+            style={{
+              backgroundColor: PILLAR_BG_COLORS[activeTask.pillar],
+            }}
+          >
+            <div className="font-medium text-sm text-gray-900">
+              {activeTask.title}
+            </div>
+          </div>
+        ) : null}
+      </DragOverlay>
+    </DndContext>
+  );
+}
 
 export default function Home() {
-  return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              app/page.tsx
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
+  const [view, setView] = useState<"dash" | "hail">("dash");
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+  return (
+    <div className="min-h-screen bg-background flex justify-center">
+      <div className="w-full  max-w-[900px]">
+        <div className="w-full h-screen flex flex-col">
+          {/* Header with dot-separated view switcher; fixed height to 88px */}
+          <div
+            className="flex justify-center items-center"
+            style={{ height: "88px" }}
           >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+            <div className="flex items-center gap-1 px-2 py-1.5">
+              <button
+                type="button"
+                onClick={() => setView("dash")}
+                className={
+                  (view === "dash"
+                    ? "text-sm font-semibold text-gray-900"
+                    : "text-sm font-medium text-gray-400") +
+                  " hover:underline cursor-pointer transition"
+                }
+                aria-pressed={view === "dash"}
+              >
+                dash
+              </button>
+              <span className="text-muted-foreground">·</span>
+              <button
+                type="button"
+                onClick={() => setView("hail")}
+                className={
+                  (view === "hail"
+                    ? "text-sm font-semibold text-gray-900"
+                    : "text-sm font-medium text-gray-400") +
+                  " hover:underline cursor-pointer transition"
+                }
+                aria-pressed={view === "hail"}
+              >
+                hail
+              </button>
+            </div>
+          </div>
+
+          {view === "dash" ? (
+            <div className="flex-1 m-0 overflow-hidden flex flex-col">
+              <DayHeader />
+              <div className="flex-1 overflow-hidden">
+                <DndWrapper>
+                  <div className="flex gap-6 h-full px-8 pb-8 pt-6">
+                    {/* Left: Vertical pillar stack */}
+                    <div className="flex flex-col gap-4 w-80 flex-shrink-0 overflow-y-auto">
+                      <PillarBoard pillar="mind" />
+                      <PillarBoard pillar="body" />
+                      <PillarBoard pillar="spirit" />
+                      <PillarBoard pillar="business" />
+                    </div>
+
+                    {/* Right: Timeline */}
+                    <div
+                      className="flex-1 overflow-hidden"
+                      id="timeline-container"
+                    >
+                      <Timeline />
+                    </div>
+                  </div>
+                </DndWrapper>
+              </div>
+            </div>
+          ) : (
+            <div className="flex-1 m-0 p-0">
+              <Hail />
+            </div>
+          )}
         </div>
-      </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
+      </div>
     </div>
   );
 }
